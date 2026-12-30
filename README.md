@@ -124,25 +124,37 @@ cargo run -p murmur-cli -- toggle
 
 See [apps/desktop/README.md](apps/desktop/README.md) for macOS, Windows, and Linux Wayland/X11 setup notes.
 
-### 3. Build Offline Browser Extension (Chrome / Edge / Brave / Firefox / ChromeOS)
+### 3. Build Offline Browser Extensions (Chrome / Edge / Brave / Firefox / ChromeOS)
 
 ```bash
 bash scripts/build-extension.sh
 ```
 
-Load the generated unpacked directory `apps/extension/dist/` via `chrome://extensions` → **Developer mode** → **Load unpacked**.
+This generates both unpacked folders and store-ready `.zip` archives under `apps/extension/dist/`:
+- **Chrome / Edge / Brave / ChromeOS**: Load `apps/extension/dist/chrome/` via `chrome://extensions` → **Developer mode** → **Load unpacked** (or upload `murmur-extension-chrome-v0.1.0.zip`).
+- **Firefox**: Load `apps/extension/dist/firefox/manifest.json` via `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** (or upload `murmur-extension-firefox-v0.1.0.zip`).
 
-### 4. Build Mobile FFI Bindings (Android & iOS)
+### 4. Build Mobile Apps (Android & iOS)
 
 ```bash
 # Android (requires Android NDK & cargo-ndk):
 bash scripts/build-android.sh
-# Then open apps/android/ in Android Studio or run `./gradlew assembleDebug`
+cd apps/android && ./gradlew assembleRelease bundleRelease
 
 # iOS / iPadOS (requires macOS, Xcode, xcodegen, and aarch64-apple-ios targets):
 bash scripts/build-ios.sh
 cd apps/ios && xcodegen generate
 ```
+
+### 5. Automated Multi-Platform Releases (GitHub Actions)
+
+Tagging a release (e.g. `git tag v0.1.0 && git push origin v0.1.0`) or triggering `.github/workflows/release.yml` via `workflow_dispatch` builds and publishes artifacts with `SHA256SUMS.txt` across all 6 platforms:
+- **macOS Universal** (`.dmg` + universal `murmur` CLI) — optional `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` secrets for signing & notarization
+- **Windows x64 & ARM64** (`.msi`, NSIS `.exe`, `murmur.exe`)
+- **Linux x86_64 & ARM64** (`.deb`, `.AppImage`, `murmur`)
+- **Android ARM64 + ARMv7** (`.apk`, `.aab`) — optional `MURMUR_KEYSTORE_BASE64`, `MURMUR_KEYSTORE_PASSWORD`, `MURMUR_KEY_ALIAS`, `MURMUR_KEY_PASSWORD` secrets
+- **iOS / iPadOS** (`MurmurCore.xcframework.zip` + `.xcarchive.zip`)
+- **Browser Extensions** (`murmur-extension-chrome-v*.zip` + `murmur-extension-firefox-v*.zip`)
 
 ---
 

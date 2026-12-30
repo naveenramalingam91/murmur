@@ -13,6 +13,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::fs::{self, File};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -26,6 +28,10 @@ use thiserror::Error;
 pub enum LlmError {
     #[error("refusing non-localhost endpoint for offline privacy: {0}")]
     NonLocalEndpoint(String),
+    #[error("unknown SLM catalog model id: {0}")]
+    UnknownModel(String),
+    #[error("downloaded file is not a valid GGUF model: {0}")]
+    InvalidModelFile(String),
     #[error("local SLM backend unavailable: {0}")]
     Unavailable(String),
     #[error("SLM inference failed: {0}")]
@@ -254,6 +260,15 @@ impl ManagedLlamaServer {
         format!("http://127.0.0.1:{}/v1", self.port)
     }
 
+    pub fn is_running(&self) -> bool {
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some(ref mut c) = *guard {
+                return matches!(c.try_wait(), Ok(None));
+            }
+        }
+        false
+    }
+
     pub fn stop(&self) {
         if let Ok(mut guard) = self.child.lock() {
             if let Some(mut c) = guard.take() {
@@ -267,6 +282,254 @@ impl ManagedLlamaServer {
 impl Drop for ManagedLlamaServer {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Progress notification emitted while downloading a curated GGUF model.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlmDownloadProgress {
+    pub model_id: String,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+}
+
+/// Catalog entry enriched with local disk installation status.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlmCatalogStatus {
+    #[serde(flatten)]
+    pub spec: SlmModelSpec,
+    pub installed: bool,
+    pub local_path: Option<String>,
+    pub file_bytes: u64,
+}
+
+/// Live local SLM runtime status reported to the desktop UI.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlmRuntimeStatus {
+    pub llama_server_bin: Option<String>,
+    pub managed_running: bool,
+    pub managed_model_id: Option<String>,
+    pub endpoint_reachable: bool,
+    pub endpoint_url: String,
+}
+
+/// Locate a local `llama-server` binary (env override, PATH, or common install paths).
+pub fn find_llama_server_binary(extra_dirs: &[PathBuf]) -> Option<PathBuf> {
+    if let Ok(env_path) = std::env::var("MURMUR_LLAMA_SERVER") {
+        let p = PathBuf::from(env_path);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+
+    let bin_name = if cfg!(windows) {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    };
+
+    for dir in extra_dirs {
+        let candidate = dir.join(bin_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    for fallback in [
+        "/opt/homebrew/bin/llama-server",
+        "/usr/local/bin/llama-server",
+        "/usr/bin/llama-server",
+    ] {
+        let p = PathBuf::from(fallback);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+
+    None
+}
+
+/// Fast health probe for a strictly-localhost OpenAI-compatible SLM endpoint (`/models` or `/health`).
+pub fn probe_localhost_endpoint(endpoint_url: &str, timeout: Duration) -> bool {
+    if validate_localhost_url(endpoint_url).is_err() {
+        return false;
+    }
+    #[cfg(feature = "local-http")]
+    {
+        let base = endpoint_url.trim_end_matches('/');
+        let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+        if agent.get(&format!("{base}/models")).call().is_ok() {
+            return true;
+        }
+        let root = base.strip_suffix("/v1").unwrap_or(base);
+        agent.get(&format!("{root}/health")).call().is_ok()
+    }
+    #[cfg(not(feature = "local-http"))]
+    {
+        let _ = timeout;
+        false
+    }
+}
+
+/// Validate that a file begins with the `GGUF` magic header bytes (`0x47 0x47 0x55 0x46`).
+pub fn verify_gguf_header(path: &Path) -> Result<()> {
+    let mut f = File::open(path)?;
+    let mut magic = [0u8; 4];
+    f.read_exact(&mut magic).map_err(|_| {
+        LlmError::InvalidModelFile(format!("{} is shorter than 4 bytes", path.display()))
+    })?;
+    if &magic != b"GGUF" {
+        return Err(LlmError::InvalidModelFile(format!(
+            "{} has invalid header {:?}",
+            path.display(),
+            magic
+        )));
+    }
+    Ok(())
+}
+
+/// Local disk store for Murmur's curated Tier 2 GGUF models (`<data_dir>/slm/`).
+#[derive(Clone, Debug)]
+pub struct SlmModelStore {
+    root: PathBuf,
+}
+
+impl SlmModelStore {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn spec(model_id: &str) -> Result<SlmModelSpec> {
+        recommended_slm_catalog()
+            .into_iter()
+            .find(|m| m.id == model_id)
+            .ok_or_else(|| LlmError::UnknownModel(model_id.to_string()))
+    }
+
+    pub fn model_path(&self, model_id: &str) -> Result<PathBuf> {
+        let spec = Self::spec(model_id)?;
+        Ok(self.root.join(spec.filename))
+    }
+
+    pub fn list_with_status(&self) -> Vec<SlmCatalogStatus> {
+        recommended_slm_catalog()
+            .into_iter()
+            .map(|spec| {
+                let path = self.root.join(&spec.filename);
+                match fs::metadata(&path) {
+                    Ok(meta) if meta.is_file() && meta.len() > 4 => SlmCatalogStatus {
+                        spec,
+                        installed: true,
+                        local_path: Some(path.display().to_string()),
+                        file_bytes: meta.len(),
+                    },
+                    _ => SlmCatalogStatus {
+                        spec,
+                        installed: false,
+                        local_path: None,
+                        file_bytes: 0,
+                    },
+                }
+            })
+            .collect()
+    }
+
+    pub fn delete_model(&self, model_id: &str) -> Result<bool> {
+        let path = self.model_path(model_id)?;
+        if path.is_file() {
+            fs::remove_file(path)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// Download a curated GGUF model atomically to `<root>/<filename>` with progress callbacks
+    /// and GGUF magic-header verification.
+    #[cfg(feature = "local-http")]
+    pub fn download_model(
+        &self,
+        model_id: &str,
+        on_progress: Option<&dyn Fn(SlmDownloadProgress)>,
+    ) -> Result<PathBuf> {
+        let spec = Self::spec(model_id)?;
+        fs::create_dir_all(&self.root)?;
+        let dest = self.root.join(&spec.filename);
+        if dest.is_file() && verify_gguf_header(&dest).is_ok() {
+            return Ok(dest);
+        }
+
+        let part = self.root.join(format!("{}.part", spec.filename));
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(20))
+            .build();
+        let resp = agent
+            .get(&spec.download_url)
+            .call()
+            .map_err(|e| LlmError::Unavailable(format!("download failed for {}: {e}", spec.id)))?;
+
+        let total = resp
+            .header("Content-Length")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(u64::from(spec.approx_disk_mib) * 1024 * 1024);
+
+        let mut reader = resp.into_reader();
+        let mut out = File::create(&part)?;
+        let mut buf = [0u8; 64 * 1024];
+        let mut done: u64 = 0;
+        let mut last_emit = Instant::now();
+
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n])?;
+            done += n as u64;
+            if let Some(cb) = on_progress {
+                if last_emit.elapsed() >= Duration::from_millis(120) || done >= total {
+                    cb(SlmDownloadProgress {
+                        model_id: spec.id.clone(),
+                        bytes_done: done,
+                        bytes_total: total.max(done),
+                    });
+                    last_emit = Instant::now();
+                }
+            }
+        }
+        out.flush()?;
+        drop(out);
+
+        if let Err(e) = verify_gguf_header(&part) {
+            let _ = fs::remove_file(&part);
+            return Err(e);
+        }
+
+        fs::rename(&part, &dest)?;
+        if let Some(cb) = on_progress {
+            cb(SlmDownloadProgress {
+                model_id: spec.id.clone(),
+                bytes_done: done,
+                bytes_total: done,
+            });
+        }
+        Ok(dest)
     }
 }
 
@@ -708,5 +971,35 @@ mod tests {
         assert!(res.used_slm);
         assert!(res.command_mode);
         assert_eq!(res.text, "Please review the PR by Friday.");
+    }
+
+    #[test]
+    fn slm_store_validates_gguf_magic_and_tracks_install_status() {
+        let dir = std::env::temp_dir().join(format!("murmur_slm_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let store = SlmModelStore::new(&dir);
+        let initial = store.list_with_status();
+        assert_eq!(initial.len(), 3);
+        assert!(initial.iter().all(|m| !m.installed));
+
+        let path = store.model_path("qwen3-0.6b-q4").unwrap();
+        fs::write(&path, b"<html>not a gguf</html>").unwrap();
+        assert!(verify_gguf_header(&path).is_err());
+
+        fs::write(&path, b"GGUF\x03\x00\x00\x00dummy-weights").unwrap();
+        assert!(verify_gguf_header(&path).is_ok());
+
+        let after = store.list_with_status();
+        let qwen = after.iter().find(|m| m.spec.id == "qwen3-0.6b-q4").unwrap();
+        assert!(qwen.installed);
+        assert!(qwen.file_bytes >= 8);
+
+        assert!(store.delete_model("qwen3-0.6b-q4").unwrap());
+        assert!(!store.delete_model("qwen3-0.6b-q4").unwrap());
+        assert!(!probe_localhost_endpoint("https://api.openai.com/v1", Duration::from_millis(50)));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

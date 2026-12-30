@@ -12,11 +12,37 @@ android {
         applicationId = "dev.murmur.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = (System.getenv("MURMUR_VERSION_CODE")?.toIntOrNull() ?: 1)
+        versionName = (System.getenv("MURMUR_VERSION_NAME") ?: "0.1.0")
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    signingConfigs {
+        val keystorePath = System.getenv("MURMUR_KEYSTORE_PATH")
+        if (!keystorePath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("MURMUR_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("MURMUR_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("MURMUR_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            signingConfigs.findByName("release")?.let {
+                signingConfig = it
+            }
         }
     }
 

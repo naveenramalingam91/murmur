@@ -105,9 +105,12 @@ struct LiveSessionBox {
 
 pub struct DesktopController {
     pub engine: Arc<MurmurEngine>,
+    pub data_dir: PathBuf,
+    pub slm_store: murmur_llm::SlmModelStore,
     pub settings: Mutex<DesktopSettings>,
     active: Mutex<Option<LiveSessionBox>>,
     ipc_server: Mutex<Option<ControlServer>>,
+    slm_server: Mutex<Option<(String, murmur_llm::ManagedLlamaServer)>>,
     pub ipc_endpoint: PathBuf,
 }
 
@@ -126,14 +129,93 @@ impl DesktopController {
             .unwrap_or_default();
 
         apply_settings_to_engine(&engine, &settings);
+        let slm_store = murmur_llm::SlmModelStore::new(data_dir.join("slm"));
 
         Ok(Self {
             engine,
+            data_dir,
+            slm_store,
             settings: Mutex::new(settings),
             active: Mutex::new(None),
             ipc_server: Mutex::new(None),
+            slm_server: Mutex::new(None),
             ipc_endpoint: default_ipc_endpoint(),
         })
+    }
+
+    pub fn slm_runtime_status(&self) -> murmur_llm::SlmRuntimeStatus {
+        let prefs = self.get_settings();
+        let bin = murmur_llm::find_llama_server_binary(&[self.data_dir.join("bin")])
+            .map(|p| p.display().to_string());
+        let (managed_running, managed_model_id) = {
+            let mut guard = self.slm_server.lock().unwrap();
+            if let Some((ref id, ref srv)) = *guard {
+                if srv.is_running() {
+                    (true, Some(id.clone()))
+                } else {
+                    *guard = None;
+                    (false, None)
+                }
+            } else {
+                (false, None)
+            }
+        };
+        let endpoint_reachable = murmur_llm::probe_localhost_endpoint(
+            &prefs.polish.endpoint_url,
+            std::time::Duration::from_millis(350),
+        );
+        murmur_llm::SlmRuntimeStatus {
+            llama_server_bin: bin,
+            managed_running,
+            managed_model_id,
+            endpoint_reachable,
+            endpoint_url: prefs.polish.endpoint_url,
+        }
+    }
+
+    pub fn start_managed_slm(&self, model_id: &str) -> Result<murmur_llm::SlmRuntimeStatus, String> {
+        let model_path = self.slm_store.model_path(model_id).map_err(|e| e.to_string())?;
+        if !model_path.is_file() {
+            return Err(format!("Model `{model_id}` is not downloaded yet. Download it first."));
+        }
+        murmur_llm::verify_gguf_header(&model_path).map_err(|e| e.to_string())?;
+        let bin = murmur_llm::find_llama_server_binary(&[self.data_dir.join("bin")]).ok_or_else(|| {
+            "Could not find `llama-server` on PATH (install llama.cpp or set MURMUR_LLAMA_SERVER).".to_string()
+        })?;
+
+        // Stop any previously managed llama-server instance before launching the new one.
+        {
+            let mut guard = self.slm_server.lock().unwrap();
+            if let Some((_, prev)) = guard.take() {
+                prev.stop();
+            }
+        }
+
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 6))
+            .unwrap_or(4);
+        let server = murmur_llm::ManagedLlamaServer::spawn(&bin, &model_path, 8090, threads)
+            .map_err(|e| format!("Failed to start llama-server: {e}"))?;
+        let endpoint = server.endpoint_url();
+
+        *self.slm_server.lock().unwrap() = Some((model_id.to_string(), server));
+
+        let mut next = self.get_settings();
+        next.polish.enabled = true;
+        next.polish.endpoint_url = endpoint;
+        next.polish.model_name = model_id.to_string();
+        let _ = self.save_settings(next);
+
+        Ok(self.slm_runtime_status())
+    }
+
+    pub fn stop_managed_slm(&self) -> murmur_llm::SlmRuntimeStatus {
+        let mut guard = self.slm_server.lock().unwrap();
+        if let Some((_, srv)) = guard.take() {
+            srv.stop();
+        }
+        drop(guard);
+        self.slm_runtime_status()
     }
 
     pub fn is_listening(&self) -> bool {

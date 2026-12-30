@@ -13,6 +13,9 @@ import {
   type ModelProgressEvent,
   type PartialEvent,
   type PlatformReadiness,
+  type SlmCatalogStatus,
+  type SlmDownloadProgress,
+  type SlmRuntimeStatus,
   type UsageStats,
   type VoiceSnippet,
 } from "./api";
@@ -53,6 +56,11 @@ export function App() {
   const [modelQuery, setModelQuery] = useState("");
   const [packFilter, setPackFilter] = useState<PackFilter>("all");
 
+  const [slmModels, setSlmModels] = useState<SlmCatalogStatus[]>([]);
+  const [slmRuntime, setSlmRuntime] = useState<SlmRuntimeStatus | null>(null);
+  const [slmProgress, setSlmProgress] = useState<Record<string, SlmDownloadProgress>>({});
+  const [slmBusyId, setSlmBusyId] = useState<string | null>(null);
+
   const [history, setHistory] = useState<HistoryRecord[]>([]);
   const [historyQuery, setHistoryQuery] = useState("");
   const [stats, setStats] = useState<UsageStats | null>(null);
@@ -72,7 +80,7 @@ export function App() {
 
   async function refreshAll() {
     try {
-      const [st, cfg, ms, hist, stStats, dict, snips, devices, perms, ep] = await Promise.all([
+      const [st, cfg, ms, hist, stStats, dict, snips, devices, perms, ep, slms, slmRt] = await Promise.all([
         api.getDictationState(),
         api.getSettings(),
         api.listModels(),
@@ -83,6 +91,8 @@ export function App() {
         api.listMicrophones(),
         api.getPermissions(),
         api.getIpcEndpoint(),
+        api.listSlmModels(),
+        api.getSlmRuntimeStatus(),
       ]);
       setStatus(st);
       setSettings(cfg);
@@ -94,6 +104,8 @@ export function App() {
       setMics(devices);
       setReadiness(perms);
       setIpcEndpoint(ep);
+      setSlmModels(slms);
+      setSlmRuntime(slmRt);
     } catch (e) {
       setErrorMsg(String(e));
     }
@@ -137,6 +149,10 @@ export function App() {
 
     api.subscribe<ModelProgressEvent>("murmur://model-progress", (ev) => {
       setPackProgress((prev) => ({ ...prev, [ev.packId]: ev }));
+    }).then((fn) => unsubs.push(fn));
+
+    api.subscribe<SlmDownloadProgress>("murmur://slm-progress", (ev) => {
+      setSlmProgress((prev) => ({ ...prev, [ev.modelId]: ev }));
     }).then((fn) => unsubs.push(fn));
 
     api.subscribe<{ message: string }>("murmur://error", (ev) => {
@@ -995,21 +1011,54 @@ export function App() {
 
                 <div className="setting-row">
                   <div>
-                    <div className="setting-label">Local SLM Smart Polish &amp; Command Mode</div>
+                    <div className="pack-title-line">
+                      <span className="setting-label">Local SLM Smart Polish &amp; Command Mode</span>
+                      {slmRuntime && (
+                        <span
+                          className={`badge ${
+                            slmRuntime.endpointReachable || slmRuntime.managedRunning
+                              ? "badge-ok"
+                              : "badge-neutral"
+                          }`}
+                        >
+                          {slmRuntime.managedRunning
+                            ? `Running ${slmRuntime.managedModelId}`
+                            : slmRuntime.endpointReachable
+                              ? "Local server ready"
+                              : "Offline"}
+                        </span>
+                      )}
+                    </div>
                     <div className="setting-desc">
                       Optional localhost-only GGUF runtime (llama-server / Ollama / LM Studio) for deep rewrites &amp; editing selected text.
                     </div>
                   </div>
-                  <button
-                    role="switch"
-                    aria-checked={settings.polish.enabled}
-                    className={`switch ${settings.polish.enabled ? "on" : ""}`}
-                    onClick={() =>
-                      patchSettings({
-                        polish: { ...settings.polish, enabled: !settings.polish.enabled },
-                      })
-                    }
-                  />
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    {slmRuntime?.managedRunning && (
+                      <button
+                        className="btn btn-sm btn-ghost"
+                        onClick={async () => {
+                          try {
+                            setSlmRuntime(await api.stopManagedSlm());
+                          } catch (e) {
+                            setErrorMsg(String(e));
+                          }
+                        }}
+                      >
+                        Stop Server
+                      </button>
+                    )}
+                    <button
+                      role="switch"
+                      aria-checked={settings.polish.enabled}
+                      className={`switch ${settings.polish.enabled ? "on" : ""}`}
+                      onClick={() =>
+                        patchSettings({
+                          polish: { ...settings.polish, enabled: !settings.polish.enabled },
+                        })
+                      }
+                    />
+                  </div>
                 </div>
 
                 {settings.polish.enabled && (
@@ -1047,6 +1096,117 @@ export function App() {
                       />
                     </div>
                   </>
+                )}
+
+                {slmModels.length > 0 && (
+                  <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div className="setting-row" style={{ borderBottom: "none", paddingBottom: 0 }}>
+                      <div>
+                        <div className="setting-label">Curated Offline GGUF Models</div>
+                        <div className="setting-desc">
+                          {slmRuntime?.llamaServerBin
+                            ? `Detected llama-server at ${slmRuntime.llamaServerBin}`
+                            : "Download any GGUF here, then run llama-server (llama.cpp) or Ollama locally."}
+                        </div>
+                      </div>
+                      <button
+                        className="btn btn-sm"
+                        onClick={async () => {
+                          setSlmRuntime(await api.getSlmRuntimeStatus());
+                          setSlmModels(await api.listSlmModels());
+                        }}
+                      >
+                        Check Server
+                      </button>
+                    </div>
+                    {slmModels.map((m) => {
+                      const prog = slmProgress[m.id];
+                      const pct =
+                        prog && prog.bytesTotal > 0
+                          ? Math.min(100, Math.round((prog.bytesDone / prog.bytesTotal) * 100))
+                          : null;
+                      const isBusy = slmBusyId === m.id;
+                      const isActive = slmRuntime?.managedModelId === m.id && slmRuntime.managedRunning;
+                      return (
+                        <div key={m.id} className="pack-row">
+                          <div className="pack-info">
+                            <div className="pack-title-line">
+                              <span className="pack-name">{m.name}</span>
+                              <span className={`badge ${m.installed ? "badge-ok" : "badge-neutral"}`}>
+                                {m.installed ? formatBytes(m.fileBytes) : `~${m.approxDiskMib} MB`}
+                              </span>
+                              <span className="badge badge-neutral">~{m.approxRamMib} MiB RAM</span>
+                            </div>
+                            <span className="pack-langs">{m.recommendedFor}</span>
+                            {isBusy && pct !== null && (
+                              <span className="pack-langs">
+                                Downloading… {pct}% ({formatBytes(prog.bytesDone)} / {formatBytes(prog.bytesTotal)})
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            {!m.installed ? (
+                              <button
+                                className="btn btn-sm btn-primary"
+                                disabled={isBusy || settings.offlineOnly}
+                                onClick={async () => {
+                                  setSlmBusyId(m.id);
+                                  setErrorMsg(null);
+                                  try {
+                                    await api.downloadSlmModel(m.id);
+                                    setSlmModels(await api.listSlmModels());
+                                  } catch (e) {
+                                    setErrorMsg(String(e));
+                                  } finally {
+                                    setSlmBusyId(null);
+                                  }
+                                }}
+                              >
+                                {isBusy ? "Downloading…" : "Download"}
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  className="btn btn-sm btn-primary"
+                                  disabled={isActive || isBusy}
+                                  onClick={async () => {
+                                    setSlmBusyId(m.id);
+                                    setErrorMsg(null);
+                                    try {
+                                      const rt = await api.startManagedSlm(m.id);
+                                      setSlmRuntime(rt);
+                                      setSettings(await api.getSettings());
+                                    } catch (e) {
+                                      setErrorMsg(String(e));
+                                    } finally {
+                                      setSlmBusyId(null);
+                                    }
+                                  }}
+                                >
+                                  {isActive ? "Active" : "Start Server"}
+                                </button>
+                                <button
+                                  className="btn btn-sm btn-ghost"
+                                  disabled={isBusy}
+                                  onClick={async () => {
+                                    try {
+                                      await api.deleteSlmModel(m.id);
+                                      setSlmModels(await api.listSlmModels());
+                                      setSlmRuntime(await api.getSlmRuntimeStatus());
+                                    } catch (e) {
+                                      setErrorMsg(String(e));
+                                    }
+                                  }}
+                                >
+                                  Delete
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </section>
             </>

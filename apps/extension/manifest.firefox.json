@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "Murmur — Offline Voice Dictation",
+  "short_name": "Murmur",
+  "version": "0.1.0",
+  "description": "100% offline multilingual voice dictation across 75 languages right inside Firefox, powered by tinyasr WebAssembly.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "murmur@murmur.dev",
+      "strict_min_version": "121.0"
+    }
+  },
+  "permissions": ["storage", "activeTab"],
+  "host_permissions": [
+    "https://huggingface.co/TelegramMessenger/TinyASR/*"
+  ],
+  "background": {
+    "scripts": ["offscreen.js", "background.js"]
+  },
+  "action": {
+    "default_title": "Murmur Offline Dictation",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "toggle-dictation": {
+      "suggested_key": {
+        "default": "Alt+Shift+M",
+        "mac": "Alt+Shift+M"
+      },
+      "description": "Start or stop offline voice dictation in the active text field"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["postprocess.js", "content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["wasm/*", "models/*"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}

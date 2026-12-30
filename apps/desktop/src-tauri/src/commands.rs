@@ -294,3 +294,69 @@ pub fn copy_text(text: String) -> Result<(), String> {
 pub fn list_slm_catalog() -> Vec<murmur_llm::SlmModelSpec> {
     murmur_llm::recommended_slm_catalog()
 }
+
+#[tauri::command]
+pub fn list_slm_models(ctrl: State<'_, DesktopController>) -> Vec<murmur_llm::SlmCatalogStatus> {
+    ctrl.slm_store.list_with_status()
+}
+
+#[tauri::command]
+pub async fn download_slm_model(
+    app: AppHandle,
+    ctrl: State<'_, DesktopController>,
+    model_id: String,
+) -> Result<murmur_llm::SlmCatalogStatus, String> {
+    if ctrl.get_settings().offline_only {
+        return Err("Strict Air-Gapped Mode is enabled. Disable it in Settings to download GGUF models.".into());
+    }
+    let store = ctrl.slm_store.clone();
+    let mid = model_id.clone();
+    let app_ev = app.clone();
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let on_progress = |p: murmur_llm::SlmDownloadProgress| {
+            let _ = app_ev.emit("murmur://slm-progress", &p);
+        };
+        store
+            .download_model(&mid, Some(&on_progress))
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    ctrl.slm_store
+        .list_with_status()
+        .into_iter()
+        .find(|m| m.spec.id == model_id)
+        .ok_or_else(|| format!("unknown SLM model: {model_id}"))
+}
+
+#[tauri::command]
+pub fn delete_slm_model(ctrl: State<'_, DesktopController>, model_id: String) -> Result<bool, String> {
+    let status = ctrl.slm_runtime_status();
+    if status.managed_model_id.as_deref() == Some(model_id.as_str()) {
+        let _ = ctrl.stop_managed_slm();
+    }
+    ctrl.slm_store.delete_model(&model_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_slm_runtime_status(
+    ctrl: State<'_, DesktopController>,
+) -> Result<murmur_llm::SlmRuntimeStatus, String> {
+    Ok(ctrl.slm_runtime_status())
+}
+
+#[tauri::command]
+pub fn start_managed_slm(
+    ctrl: State<'_, DesktopController>,
+    model_id: String,
+) -> Result<murmur_llm::SlmRuntimeStatus, String> {
+    ctrl.start_managed_slm(&model_id)
+}
+
+#[tauri::command]
+pub fn stop_managed_slm(ctrl: State<'_, DesktopController>) -> murmur_llm::SlmRuntimeStatus {
+    ctrl.stop_managed_slm()
+}

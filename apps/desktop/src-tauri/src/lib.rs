@@ -98,6 +98,8 @@ pub fn run() {
                         }
                     }
                     "quit" => {
+                        let ctrl = app.state::<DesktopController>();
+                        let _ = ctrl.stop_managed_slm();
                         app.exit(0);
                     }
                     _ => {}
@@ -164,6 +166,12 @@ pub fn run() {
             commands::get_stats,
             commands::copy_text,
             commands::list_slm_catalog,
+            commands::list_slm_models,
+            commands::download_slm_model,
+            commands::delete_slm_model,
+            commands::get_slm_runtime_status,
+            commands::start_managed_slm,
+            commands::stop_managed_slm,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Murmur Desktop");

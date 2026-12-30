@@ -46,18 +46,48 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Productivity",
+    "copyright": "Copyright (c) 2026 Murmur Contributors",
+    "license": "Apache-2.0",
+    "shortDescription": "100% offline 75-language voice dictation and editing.",
+    "longDescription": "Murmur is a privacy-first offline voice dictation tool supporting 75 languages via INT4 Zipformer models (tinyasr), automatic spoken language identification, personal dictionary biasing, voice snippets, and optional local SLM polish.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/icon.icns",
       "icons/icon.ico",
       "icons/icon.png"
     ],
+    "resources": {
+      "../../../models/manifest.json": "models/manifest.json",
+      "../../../models/silero_vad.onnx.gz": "models/silero_vad.onnx.gz",
+      "../../../models/tinylid.bin.gz": "models/tinylid.bin.gz",
+      "../../../models/tinypar.tpar.gz": "models/tinypar.tpar.gz"
+    },
     "macOS": {
       "minimumSystemVersion": "13.0",
-      "entitlements": null
+      "entitlements": "Entitlements.plist",
+      "dmg": {
+        "windowSize": {
+          "width": 600,
+          "height": 400
+        }
+      }
+    },
+    "windows": {
+      "wix": {
+        "language": "en-US"
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
     },
     "linux": {
+      "deb": {
+        "section": "utils",
+        "priority": "optional"
+      },
       "appimage": {
         "bundleMediaFramework": false
       }

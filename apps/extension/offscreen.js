@@ -143,6 +143,10 @@ async function ensurePackLoaded(langCode) {
 }
 
 function emit(payload) {
+  if (typeof globalThis.__murmurEmitFromOffscreen === "function") {
+    globalThis.__murmurEmitFromOffscreen(payload);
+    return;
+  }
   chrome.runtime.sendMessage({ target: "background", ...payload }).catch(() => {});
 }
 
@@ -246,8 +250,8 @@ function cancelDictation() {
   emit({ type: "state", state: "idle", language: activeLang });
 }
 
-chrome.runtime.onMessage.addListener((msg) => {
-  if (msg?.target !== "offscreen") return;
+function handleOffscreenCommand(msg) {
+  if (!msg) return;
   if (msg.type === "start") startDictation(msg.lang);
   else if (msg.type === "stop") stopDictation();
   else if (msg.type === "cancel") cancelDictation();
@@ -255,4 +259,11 @@ chrome.runtime.onMessage.addListener((msg) => {
     if (activeSessionPtr) stopDictation();
     else startDictation(msg.lang);
   }
+}
+
+globalThis.__murmurHandleOffscreen = handleOffscreenCommand;
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.target !== "offscreen") return;
+  handleOffscreenCommand(msg);
 });

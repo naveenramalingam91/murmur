@@ -25,15 +25,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
-            librsvg2-dev libasound2-dev libxtst-dev libxdo-dev patchelf
+            librsvg2-dev libasound2-dev libxtst-dev libxdo-dev patchelf zip
       - name: Build Desktop UI
         working-directory: apps/desktop/ui
         run: |
           npm ci || npm install
           npm run build
-      - name: Build & Verify MV3 Browser Extension
+      - name: Build & Verify Chrome + Firefox MV3 Extensions
         run: |
           bash scripts/build-extension.sh
+          test -f apps/extension/dist/chrome/manifest.json
+          test -f apps/extension/dist/firefox/manifest.json
+          ls -lh apps/extension/dist/*.zip
           node -e '
             const fs = require("fs");
             eval(fs.readFileSync("apps/extension/postprocess.js", "utf8"));

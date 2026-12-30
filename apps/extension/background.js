@@ -1,7 +1,8 @@
-// Murmur Manifest V3 Background Service Worker
-// Bridges keyboard shortcut (`Alt+Shift+M`), popup UI, active tab content script, and the WASM offscreen worker.
+// Murmur Manifest V3 Background Script
+// Supports both Chromium (Offscreen Document) and Firefox (in-process MV3 background scripts).
 
 async function ensureOffscreenDocument() {
+  if (!chrome.offscreen?.createDocument) return;
   const existing = await chrome.offscreen.hasDocument?.();
   if (existing) return;
   await chrome.offscreen.createDocument({
@@ -18,18 +19,30 @@ async function sendToActiveTab(message) {
   }
 }
 
+async function dispatchToOffscreen(msg) {
+  if (typeof globalThis.__murmurHandleOffscreen === "function") {
+    globalThis.__murmurHandleOffscreen(msg);
+    return;
+  }
+  await ensureOffscreenDocument();
+  chrome.runtime.sendMessage({ target: "offscreen", ...msg });
+}
+
+// Direct hook used when offscreen.js shares the Firefox MV3 background page.
+globalThis.__murmurEmitFromOffscreen = (payload) => {
+  sendToActiveTab(payload);
+};
+
 chrome.commands.onCommand.addListener(async (command) => {
   if (command !== "toggle-dictation") return;
-  await ensureOffscreenDocument();
-  chrome.runtime.sendMessage({ target: "offscreen", type: "toggle" });
+  await dispatchToOffscreen({ type: "toggle" });
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.target === "background") {
     (async () => {
       if (msg.type === "start" || msg.type === "stop" || msg.type === "toggle" || msg.type === "cancel") {
-        await ensureOffscreenDocument();
-        chrome.runtime.sendMessage({ target: "offscreen", type: msg.type, lang: msg.lang });
+        await dispatchToOffscreen({ type: msg.type, lang: msg.lang });
       } else if (msg.type === "state" || msg.type === "partial" || msg.type === "completed" || msg.type === "error") {
         await sendToActiveTab(msg);
       }

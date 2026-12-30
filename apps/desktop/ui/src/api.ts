@@ -153,6 +153,33 @@ export interface UsageStats {
   top_languages: [string, number][];
 }
 
+export interface SlmCatalogStatus {
+  id: string;
+  name: string;
+  filename: string;
+  approxDiskMib: number;
+  approxRamMib: number;
+  recommendedFor: string;
+  downloadUrl: string;
+  installed: boolean;
+  localPath: string | null;
+  fileBytes: number;
+}
+
+export interface SlmDownloadProgress {
+  modelId: string;
+  bytesDone: number;
+  bytesTotal: number;
+}
+
+export interface SlmRuntimeStatus {
+  llamaServerBin: string | null;
+  managedRunning: boolean;
+  managedModelId: string | null;
+  endpointReachable: boolean;
+  endpointUrl: string;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -343,6 +370,50 @@ export const api = {
       return;
     }
     return invoke("copy_text", { text });
+  },
+  async listSlmModels(): Promise<SlmCatalogStatus[]> {
+    if (!isTauriRuntime()) {
+      return [
+        {
+          id: "qwen3-0.6b-q4",
+          name: "Qwen3 0.6B Instruct (Q4_K_M)",
+          filename: "Qwen3-0.6B-Q4_K_M.gguf",
+          approxDiskMib: 410,
+          approxRamMib: 650,
+          recommendedFor: "Mobile & 8 GB laptops — fastest multilingual polish (100+ languages)",
+          downloadUrl: "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
+          installed: false,
+          localPath: null,
+          fileBytes: 0,
+        },
+      ];
+    }
+    return invoke("list_slm_models");
+  },
+  async downloadSlmModel(modelId: string): Promise<SlmCatalogStatus> {
+    return invoke("download_slm_model", { modelId });
+  },
+  async deleteSlmModel(modelId: string): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+    return invoke("delete_slm_model", { modelId });
+  },
+  async getSlmRuntimeStatus(): Promise<SlmRuntimeStatus> {
+    if (!isTauriRuntime()) {
+      return {
+        llamaServerBin: null,
+        managedRunning: false,
+        managedModelId: null,
+        endpointReachable: false,
+        endpointUrl: "http://127.0.0.1:8090/v1",
+      };
+    }
+    return invoke("get_slm_runtime_status");
+  },
+  async startManagedSlm(modelId: string): Promise<SlmRuntimeStatus> {
+    return invoke("start_managed_slm", { modelId });
+  },
+  async stopManagedSlm(): Promise<SlmRuntimeStatus> {
+    return invoke("stop_managed_slm");
   },
   async subscribe<T>(eventName: string, handler: (payload: T) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
