@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag label for dry-run artifacts (e.g. v0.1.0-rc1)"
+        description: "Release tag label for draft/dry-run artifacts (e.g. v0.1.0-rc1)"
         required: false
         default: "v0.1.0-dev"
+      publish_draft:
+        description: "Create/update a Draft GitHub Release for this manual dispatch"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -91,7 +96,7 @@ jobs:
             target/aarch64-apple-darwin/release/murmur \
             target/x86_64-apple-darwin/release/murmur \
             -output target/universal-apple-darwin/release/murmur
-      - name: Collect release artifacts
+      - name: Collect & annotate desktop release artifacts
         shell: bash
         run: |
           OUT_DIR="$PWD/release-out"
@@ -104,6 +109,13 @@ jobs:
           elif [ -f "target/${{ matrix.target }}/release/murmur.exe" ]; then
             (cd "target/${{ matrix.target }}/release" && 7z a "$OUT_DIR/murmur-cli-${{ matrix.target }}.zip" murmur.exe)
           fi
+          FILES=$(ls -1 "$OUT_DIR" | tr '\n' ', ' | sed 's/, $//')
+          echo "::notice title=Murmur Desktop (${{ matrix.label }})::Packaged release artifacts: ${FILES}"
+          {
+            echo "### Desktop Release (${{ matrix.label }})"
+            echo "- Target: \`${{ matrix.target }}\`"
+            echo "- Artifacts: \`${FILES}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
           ls -lh "$OUT_DIR/"
       - uses: actions/upload-artifact@v4
         with:
@@ -139,8 +151,10 @@ jobs:
           if [ -n "$MURMUR_KEYSTORE_BASE64" ]; then
             echo "$MURMUR_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/murmur-release.jks"
             echo "MURMUR_KEYSTORE_PATH=$RUNNER_TEMP/murmur-release.jks" >> "$GITHUB_ENV"
+            echo "MURMUR_ANDROID_SIGNED=true" >> "$GITHUB_ENV"
           else
-            echo "No Android release keystore configured; building unsigned release APK/AAB."
+            echo "::notice title=Android Signing::No MURMUR_KEYSTORE_BASE64 secret configured; building unsigned release APK/AAB."
+            echo "MURMUR_ANDROID_SIGNED=false" >> "$GITHUB_ENV"
           fi
       - name: Build Android Release APK & AAB
         working-directory: apps/android
@@ -148,15 +162,37 @@ jobs:
           MURMUR_KEYSTORE_PASSWORD: ${{ secrets.MURMUR_KEYSTORE_PASSWORD }}
           MURMUR_KEY_ALIAS: ${{ secrets.MURMUR_KEY_ALIAS }}
           MURMUR_KEY_PASSWORD: ${{ secrets.MURMUR_KEY_PASSWORD }}
-          MURMUR_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '0.1.0' }}
+          MURMUR_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || '0.1.0' }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease bundleRelease --no-daemon
-      - name: Collect Android artifacts
+      - name: Collect & annotate Android release artifacts
+        shell: bash
+        env:
+          REL_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v0.1.0' }}
         run: |
-          mkdir -p release-out
-          find apps/android/app/build/outputs -type f \( -name '*.apk' -o -name '*.aab' \) -exec cp {} release-out/ \;
-          ls -lh release-out/
+          OUT_DIR="$PWD/release-out"
+          mkdir -p "$OUT_DIR"
+          SUFFIX=""
+          if [ "${MURMUR_ANDROID_SIGNED:-false}" != "true" ]; then
+            SUFFIX="-unsigned"
+          fi
+          APK=$(find apps/android/app/build/outputs/apk/release -maxdepth 2 -name '*.apk' | head -n 1)
+          AAB=$(find apps/android/app/build/outputs/bundle/release -maxdepth 2 -name '*.aab' | head -n 1)
+          if [ -n "$APK" ]; then
+            cp "$APK" "$OUT_DIR/murmur-android-${REL_TAG}-arm64-armv7${SUFFIX}.apk"
+          fi
+          if [ -n "$AAB" ]; then
+            cp "$AAB" "$OUT_DIR/murmur-android-${REL_TAG}-arm64-armv7${SUFFIX}.aab"
+          fi
+          FILES=$(ls -1 "$OUT_DIR" | tr '\n' ', ' | sed 's/, $//')
+          echo "::notice title=Murmur Android::Packaged Android release artifacts: ${FILES}"
+          {
+            echo "### Android Release (ARM64 + ARMv7)"
+            echo "- Signed: \`${MURMUR_ANDROID_SIGNED:-false}\`"
+            echo "- Artifacts: \`${FILES}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          ls -lh "$OUT_DIR/"
       - uses: actions/upload-artifact@v4
         with:
           name: murmur-android
@@ -187,12 +223,21 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             archive
-      - name: Package iOS artifacts
+      - name: Package & annotate iOS artifacts
+        env:
+          REL_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v0.1.0' }}
         run: |
-          mkdir -p release-out
-          (cd apps/ios/Frameworks && zip -qr "$GITHUB_WORKSPACE/release-out/MurmurCore.xcframework.zip" MurmurCore.xcframework)
-          (cd apps/ios/build && zip -qr "$GITHUB_WORKSPACE/release-out/MurmurIOS-unsigned.xcarchive.zip" MurmurIOS.xcarchive)
-          ls -lh release-out/
+          OUT_DIR="$PWD/release-out"
+          mkdir -p "$OUT_DIR"
+          (cd apps/ios/Frameworks && zip -qr "$OUT_DIR/MurmurCore-${REL_TAG}.xcframework.zip" MurmurCore.xcframework)
+          (cd apps/ios/build && zip -qr "$OUT_DIR/MurmurIOS-${REL_TAG}-unsigned.xcarchive.zip" MurmurIOS.xcarchive)
+          FILES=$(ls -1 "$OUT_DIR" | tr '\n' ', ' | sed 's/, $//')
+          echo "::notice title=Murmur iOS/iPadOS::Packaged iOS release artifacts: ${FILES}"
+          {
+            echo "### iOS / iPadOS Release"
+            echo "- Artifacts: \`${FILES}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          ls -lh "$OUT_DIR/"
       - uses: actions/upload-artifact@v4
         with:
           name: murmur-ios
@@ -206,7 +251,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build & verify Chrome + Firefox MV3 zips
+      - name: Build, verify & annotate Chrome + Firefox MV3 zips
         run: |
           bash scripts/build-extension.sh
           node -e '
@@ -215,36 +260,89 @@ jobs:
             const out = globalThis.MurmurPostprocess.cleanTranscript("Um, I I think, uh, meet on new line bullet point Friday", { language: "en" });
             if (out !== "I think meet on\n- Friday") throw new Error("unexpected: " + JSON.stringify(out));
           '
+          FILES=$(ls -1 apps/extension/dist/*.zip | xargs -n1 basename | tr '\n' ', ' | sed 's/, $//')
+          echo "::notice title=Murmur Browser Extensions::Packaged MV3 archives: ${FILES}"
+          {
+            echo "### Browser Extension Release (MV3 WASM)"
+            echo "- Artifacts: \`${FILES}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: murmur-browser-extension
           path: apps/extension/dist/*.zip
 
   publish-release:
-    name: Publish GitHub Release & SHA256SUMS
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Publish Annotated GitHub Release & SHA256SUMS
+    if: always() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_draft))
     needs: [desktop-bundles, android-release, ios-release, extension-release]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: all-artifacts
           merge-multiple: true
-      - name: Generate SHA256SUMS.txt
-        working-directory: all-artifacts
+      - name: Generate annotated release notes & SHA256SUMS.txt
+        env:
+          REL_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v0.1.0-dev' }}
+          DESKTOP_STATUS: ${{ needs.desktop-bundles.result }}
+          ANDROID_STATUS: ${{ needs.android-release.result }}
+          IOS_STATUS: ${{ needs.ios-release.result }}
+          EXTENSION_STATUS: ${{ needs.extension-release.result }}
         run: |
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-      - name: Create or update GitHub Release
+          mkdir -p all-artifacts
+          DRAFT_FLAG=""
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || \
+             [ "$DESKTOP_STATUS" != "success" ] || \
+             [ "$ANDROID_STATUS" != "success" ] || \
+             [ "$IOS_STATUS" != "success" ] || \
+             [ "$EXTENSION_STATUS" != "success" ]; then
+            DRAFT_FLAG="--is-draft"
+            echo "IS_DRAFT=true" >> "$GITHUB_ENV"
+          else
+            echo "IS_DRAFT=false" >> "$GITHUB_ENV"
+          fi
+
+          python3 scripts/generate-release-notes.py \
+            --tag "$REL_TAG" \
+            --artifacts-dir all-artifacts \
+            --output release-notes.md \
+            $DRAFT_FLAG \
+            --job-status "Desktop (macOS/Windows/Linux)=$DESKTOP_STATUS" \
+            --job-status "Android (APK/AAB)=$ANDROID_STATUS" \
+            --job-status "iOS / iPadOS (XCFramework/Archive)=$IOS_STATUS" \
+            --job-status "Browser Extensions (Chrome/Firefox)=$EXTENSION_STATUS"
+
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Create or update annotated GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          REL_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v0.1.0-dev' }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload "$TAG" all-artifacts/* --repo "${GITHUB_REPOSITORY}" --clobber
-          else
-            gh release create "$TAG" all-artifacts/* \
+          if gh release view "$REL_TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release edit "$REL_TAG" \
               --repo "${GITHUB_REPOSITORY}" \
-              --title "Murmur $TAG" \
-              --generate-notes
+              --title "Murmur ${REL_TAG}" \
+              --notes-file release-notes.md
+            gh release upload "$REL_TAG" all-artifacts/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
+          else
+            DRAFT_ARGS=()
+            if [ "${IS_DRAFT:-false}" = "true" ]; then
+              DRAFT_ARGS+=(--draft)
+            fi
+            gh release create "$REL_TAG" all-artifacts/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Murmur ${REL_TAG}" \
+              --notes-file release-notes.md \
+              "${DRAFT_ARGS[@]}"
           fi
+          echo "::notice title=Murmur Release ${REL_TAG}::Published annotated release (draft=${IS_DRAFT:-false}) to https://github.com/${GITHUB_REPOSITORY}/releases/tag/${REL_TAG}"
+      - name: Report partial build warning if any platform failed
+        if: env.IS_DRAFT == 'true' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          echo "::warning title=Partial Release Kept as Draft::One or more platform jobs failed; succeeded artifacts were uploaded to a Draft Release."
+          exit 1
