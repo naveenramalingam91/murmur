@@ -29,7 +29,7 @@ jobs:
       - name: Build Desktop UI
         working-directory: apps/desktop/ui
         run: |
-          npm ci || npm install
+          npm ci
           npm run build
       - name: Build & Verify Chrome + Firefox MV3 Extensions
         run: |
@@ -91,7 +91,7 @@ jobs:
       - name: Build Desktop UI
         working-directory: apps/desktop/ui
         run: |
-          npm ci || npm install
+          npm ci
           npm run build
       - name: Compile Murmur Desktop & CLI
         run: cargo build --release --target ${{ matrix.target }} -p murmur-desktop -p murmur-cli
