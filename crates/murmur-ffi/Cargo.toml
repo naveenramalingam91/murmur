@@ -1,0 +1,26 @@
+[package]
+name = "murmur-ffi"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "UniFFI mobile bindings for Murmur generating idiomatic Kotlin (Android JNI) and Swift (iOS/iPadOS XCFramework) APIs."
+
+[lib]
+name = "murmur_ffi"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+
+[dependencies]
+murmur-engine = { path = "../murmur-engine" }
+murmur-llm = { path = "../murmur-llm" }
+murmur-models = { path = "../murmur-models" }
+murmur-postprocess = { path = "../murmur-postprocess" }
+murmur-store = { path = "../murmur-store" }
+thiserror = "2"
+uniffi = { version = "0.28", features = ["cli"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2"
