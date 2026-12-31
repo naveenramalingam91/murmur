@@ -167,8 +167,11 @@ bash scripts/local-release.sh --tag v0.1.0
 # Build & upload to GitHub Release v0.1.0 (merges with existing release assets)
 bash scripts/local-release.sh --tag v0.1.0 --upload
 
-# Build specific targets only (desktop, cli, android, ios, extension)
+# Build specific targets only (desktop, cli, android, ios, extension, windows)
 bash scripts/local-release.sh --tag v0.1.0 --targets desktop,cli,android,extension --upload
+
+# Cross-compile Windows x64 NSIS installer (.exe) + CLI from Linux/macOS (requires cargo-xwin + nsis + lld)
+bash scripts/local-release.sh --tag v0.1.0 --targets windows --upload
 
 # Mark the release as published (remove Draft status) once all platforms are uploaded
 bash scripts/local-release.sh --tag v0.1.0 --skip-build --upload --publish

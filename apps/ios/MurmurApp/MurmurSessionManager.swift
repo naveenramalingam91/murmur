@@ -50,7 +50,7 @@ final class MurmurSessionManager: ObservableObject {
             try session.setCategory(
                 .playAndRecord,
                 mode: .measurement,
-                options: [.mixWithOthers, .allowBluetoothHFP, .defaultToSpeaker]
+                options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker]
             )
             try session.setActive(true)
             sessionWarm = true

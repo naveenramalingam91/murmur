@@ -45,8 +45,9 @@ Usage: scripts/local-release.sh [options]
 Options:
   --tag <tag>           Release tag (e.g. v0.1.0). Defaults to HEAD tag or Cargo.toml version.
   --repo <owner/repo>   GitHub repo (auto-detected from git remote origin).
-  --targets <list>      Comma-separated targets: auto, all, desktop, cli, android, ios, extension
-                        (default: auto -> builds targets supported by host OS & installed SDKs).
+  --targets <list>      Comma-separated targets: auto, all, desktop, cli, android, ios, extension, windows
+                        (default: auto -> builds targets supported by host OS & installed SDKs;
+                        windows cross-compiles Windows x64 NSIS .exe + CLI via cargo-xwin & nsis).
   --out-dir <dir>       Staging directory for built artifacts (default: ./release-out).
   --upload              Create or update the GitHub Release via `gh` CLI.
   --no-merge            Do not download/merge existing release assets into SHA256SUMS & notes.
@@ -462,6 +463,62 @@ build_extension() {
   fi
 }
 
+build_windows() {
+  local win_target="${MURMUR_WINDOWS_TARGET:-x86_64-pc-windows-msvc}"
+  if ! command -v cargo-xwin >/dev/null 2>&1; then
+    err "cargo-xwin is required to cross-compile Windows from ${HOST_OS}. Install via: cargo install --locked cargo-xwin"
+    return 1
+  fi
+  if ! command -v makensis >/dev/null 2>&1; then
+    err "nsis (makensis) is required to bundle the Windows NSIS installer. Install via: sudo apt-get install -y nsis lld llvm clang"
+    return 1
+  fi
+  if ! rustup target list --installed | grep -q "^${win_target}$"; then
+    log "Installing Rust target ${win_target}..."
+    rustup target add "$win_target"
+  fi
+
+  build_desktop_ui
+
+  log "Cross-compiling Tauri v2 Windows NSIS installer (${win_target}) via cargo-xwin..."
+  (
+    cd "$ROOT/apps/desktop/src-tauri"
+    npx --yes @tauri-apps/cli@2 build \
+      --runner cargo-xwin \
+      --target "$win_target" \
+      --bundles nsis
+  )
+
+  local bundle_dir="$ROOT/target/${win_target}/release/bundle"
+  local count=0
+  if [[ -d "$bundle_dir" ]]; then
+    local f
+    while IFS= read -r -d '' f; do
+      cp "$f" "$BUILT_DIR/"
+      cp "$f" "$OUT_DIR/"
+      ok "Packaged $(basename "$f")"
+      count=$((count + 1))
+    done < <(find "$bundle_dir" -maxdepth 2 -type f \( -name '*.exe' -o -name '*.msi' \) -print0)
+  fi
+  if [[ "$count" -eq 0 ]]; then
+    err "No Windows installer found under $bundle_dir"
+    return 1
+  fi
+
+  log "Cross-compiling standalone Windows murmur CLI (${win_target}) via cargo-xwin..."
+  cargo xwin build --release --target "$win_target" -p murmur-cli
+  local bin_dir="$ROOT/target/${win_target}/release"
+  if [[ -f "$bin_dir/murmur.exe" ]]; then
+    local archive="murmur-cli-${win_target}.zip"
+    (cd "$bin_dir" && zip -q "$BUILT_DIR/$archive" murmur.exe)
+    cp "$BUILT_DIR/$archive" "$OUT_DIR/$archive"
+    ok "Packaged $archive"
+  else
+    err "murmur.exe not found in $bin_dir"
+    return 1
+  fi
+}
+
 # ---------------------------------------------------------------------------
 # Run selected targets
 # ---------------------------------------------------------------------------
@@ -473,7 +530,7 @@ if [[ "$SKIP_BUILD" != "true" ]]; then
     [[ -z "$t" ]] && continue
     rc=0
     case "$t" in
-      desktop|cli|android|ios|extension)
+      desktop|cli|android|ios|extension|windows)
         set +e
         ( set -euo pipefail; "build_${t}" )
         rc=$?
