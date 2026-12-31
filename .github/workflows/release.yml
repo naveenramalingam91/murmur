@@ -87,6 +87,9 @@ jobs:
           for var in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [ -z "${!var:-}" ]; then unset "$var"; fi
           done
+          if [ "${{ runner.os }}" = "macOS" ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ] && [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            export APPLE_SIGNING_IDENTITY="-"
+          fi
           npx --yes @tauri-apps/cli@2 build --target ${{ matrix.target }}
       - name: Build standalone murmur CLI binary
         if: matrix.target != 'universal-apple-darwin'

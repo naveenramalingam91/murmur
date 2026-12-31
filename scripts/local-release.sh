@@ -264,6 +264,11 @@ build_desktop() {
   log "Building Tauri v2 Desktop Installer (target=${tauri_target}, bundles=${bundles})..."
   (
     cd "$ROOT/apps/desktop/src-tauri"
+    if [[ "$HOST_OS" == "macos" && -z "${APPLE_SIGNING_IDENTITY:-}" && -z "${APPLE_CERTIFICATE:-}" ]]; then
+      # Ad-hoc sign the .app bundle so macOS TCC binds Info.plist & sealed resources
+      # instead of re-prompting for Microphone/Accessibility on every launch.
+      export APPLE_SIGNING_IDENTITY="-"
+    fi
     APPIMAGE_EXTRACT_AND_RUN=1 npx --yes @tauri-apps/cli@2 build \
       --target "$tauri_target" \
       --bundles "$bundles"
