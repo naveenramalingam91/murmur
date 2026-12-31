@@ -6,6 +6,7 @@ JNI_OUT="$ROOT/apps/android/app/src/main/jniLibs"
 KT_OUT="$ROOT/apps/android/app/src/main/java"
 
 echo "==> Building libmurmur_ffi.so for Android (arm64-v8a, armeabi-v7a)..."
+export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS="${CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS:-} -C target-feature=+neon"
 cargo ndk \
   -t arm64-v8a \
   -t armeabi-v7a \

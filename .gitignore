@@ -35,3 +35,7 @@ apps/ios/Frameworks/
 apps/ios/*.xcodeproj/
 apps/ios/DerivedData/
 .DS_Store
+
+# Local release staging outputs
+release-out/
+release-notes.md

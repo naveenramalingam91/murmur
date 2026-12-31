@@ -130,6 +130,9 @@ def classify_artifact(name: str) -> tuple[str, str, str]:
     if "murmur-cli" in lower:
         if "universal-apple-darwin" in lower:
             plat, arch = "macOS CLI", "Universal (arm64 + x64)"
+        elif "apple-darwin" in lower:
+            plat = "macOS CLI"
+            arch = "Apple Silicon (arm64)" if "aarch64" in lower or "arm64" in lower else "Intel (x64)"
         elif "windows" in lower:
             plat = "Windows CLI"
             arch = "ARM64" if "aarch64" in lower else "x64"
