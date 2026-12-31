@@ -156,6 +156,29 @@ Tagging a release (e.g. `git tag v0.1.0 && git push origin v0.1.0`) or triggerin
 - **iOS / iPadOS** (`MurmurCore.xcframework.zip` + `.xcarchive.zip`)
 - **Browser Extensions** (`murmur-extension-chrome-v*.zip` + `murmur-extension-firefox-v*.zip`)
 
+### 6. Local Build & GitHub Release Upload (No GitHub Actions Required)
+
+If GitHub Actions metered usage is exhausted (or you want to build and publish directly from your own machine), use [`scripts/local-release.sh`](scripts/local-release.sh) (Linux / macOS) or [`scripts/local-release.ps1`](scripts/local-release.ps1) (Windows). Both scripts require an authenticated [`gh`](https://cli.github.com/) CLI and automatically **merge** newly built artifacts with any assets already on the GitHub Release so `SHA256SUMS.txt` and release notes stay complete across platforms:
+
+```bash
+# Linux / macOS — build all targets supported on this host (dry run)
+bash scripts/local-release.sh --tag v0.1.0
+
+# Build & upload to GitHub Release v0.1.0 (merges with existing release assets)
+bash scripts/local-release.sh --tag v0.1.0 --upload
+
+# Build specific targets only (desktop, cli, android, ios, extension)
+bash scripts/local-release.sh --tag v0.1.0 --targets desktop,cli,android,extension --upload
+
+# Mark the release as published (remove Draft status) once all platforms are uploaded
+bash scripts/local-release.sh --tag v0.1.0 --skip-build --upload --publish
+```
+
+```powershell
+# Windows (PowerShell) — build MSI/NSIS installers + CLI and merge into Release v0.1.0
+.\scripts\local-release.ps1 -Tag v0.1.0 -Upload
+```
+
 ---
 
 ## License & Attribution

@@ -136,7 +136,7 @@ private fun MurmurAndroidHome(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(pack.name, fontWeight = FontWeight.SemiBold, color = ink)
                                         Text(
-                                            "${pack.languages.joinToString(", ")} · ${pack.gzBytes / (1024 * 1024)} MB",
+                                            "${pack.languages.joinToString(", ")} · ${pack.gzBytes.toLong() / (1024L * 1024L)} MB",
                                             fontSize = 12.sp,
                                             color = muted,
                                         )

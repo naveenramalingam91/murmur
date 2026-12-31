@@ -101,9 +101,9 @@ jobs:
         run: |
           OUT_DIR="$PWD/release-out"
           mkdir -p "$OUT_DIR"
-          find "target/${{ matrix.target }}/release/bundle" -type f \( \
+          find "target/${{ matrix.target }}/release/bundle" -maxdepth 2 -type f \( \
             -name '*.dmg' -o -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \
-          \) -exec cp {} "$OUT_DIR/" \; || true
+          \) ! -name 'linuxdeploy*' -exec cp {} "$OUT_DIR/" \; || true
           if [ -f "target/${{ matrix.target }}/release/murmur" ]; then
             tar -czf "$OUT_DIR/murmur-cli-${{ matrix.target }}.tar.gz" -C "target/${{ matrix.target }}/release" murmur
           elif [ -f "target/${{ matrix.target }}/release/murmur.exe" ]; then
@@ -135,11 +135,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
       - name: Install Android NDK & cargo-ndk
         run: |
-          sdkmanager "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
           cargo install cargo-ndk --locked
       - name: Build Rust UniFFI JNI libs & Kotlin bindings
         run: bash scripts/build-android.sh
