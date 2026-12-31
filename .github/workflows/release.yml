@@ -74,6 +74,7 @@ jobs:
           npm run build
       - name: Build Tauri v2 Desktop Installer
         working-directory: apps/desktop/src-tauri
+        shell: bash
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -82,7 +83,11 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npx --yes @tauri-apps/cli@2 build --target ${{ matrix.target }}
+        run: |
+          for var in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!var:-}" ]; then unset "$var"; fi
+          done
+          npx --yes @tauri-apps/cli@2 build --target ${{ matrix.target }}
       - name: Build standalone murmur CLI binary
         if: matrix.target != 'universal-apple-darwin'
         run: cargo build --release --target ${{ matrix.target }} -p murmur-cli
